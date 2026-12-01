@@ -10,6 +10,7 @@ out = root / "dist"
 out.mkdir(exist_ok=True)
 target = out / f"lumeshield-wordpress-{version}.zip"
 files = [p for p in root.iterdir() if p.is_file() and (p.suffix in (".php", ".md", ".txt") or p.name == "LICENSE")]
+files.extend((root / "docs").glob("*.md"))
 for directory in ("assets", "includes", "templates"):
     files.extend(p for p in (root / directory).rglob("*") if p.is_file())
 

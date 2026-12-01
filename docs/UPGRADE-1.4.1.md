@@ -10,4 +10,4 @@
 
 后台“插件 → 安装新插件 → 上传插件”，选择 `lumeshield-wordpress-1.4.1.zip`，然后“使用上传的插件替换当前插件”。包内目录为小写 `lumeshield/`。已有站点覆盖升级，不要先卸载。
 
-本版已完成本地回归与线上核心链路验证。完整变更见 CHANGELOG.md；具体覆盖范围与未测试项目见 VALIDATION-1.4.1.md。
+本版已完成本地回归与线上核心链路验证。完整变更见 [CHANGELOG.md](../CHANGELOG.md)；具体覆盖范围与未测试项目见 VALIDATION-1.4.1.md。
