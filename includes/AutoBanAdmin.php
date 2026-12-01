@@ -10,7 +10,7 @@ final class AutoBanAdmin
         global $wpdb;
         $table = Storage::table('autobans');
         echo '<h2>自动封禁 IP</h2><p>当前功能：<strong>' . (!empty($s['enabled']) && !empty($s['autoban_enabled']) && $s['mode'] === 'block' ? '已启用' : '未执行自动封禁') . '</strong>。统计窗口 ' . (int) $s['autoban_window'] . ' 秒，达到 ' . (int) $s['autoban_threshold'] . ' 次规则命中后封禁 ' . (int) $s['autoban_duration'] . ' 秒。</p>';
-        echo '<p>只列出未到期的记录。白名单和管理员豁免仍然生效；解封不移除手动 IP 黑名单。到期判断在每次请求时执行，不依赖清理任务及时运行。</p>';
+        echo '<p>此处解封仅重置自动封禁，手动黑名单仍生效。</p>';
         $raw = isset($_GET['ban_ip']) && is_string($_GET['ban_ip']) ? trim(wp_unslash($_GET['ban_ip'])) : '';
         $where = $wpdb->prepare('blocked_until > %d', time());
         if ($raw !== '') {

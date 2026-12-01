@@ -15,14 +15,13 @@ defined('ABSPATH') || exit;
 <body>
 <div class="shield-page">
     <?php if ($scene !== ''): ?><img class="star-scene" src="<?= $e($scene) ?>" alt="" aria-hidden="true" width="1586" height="992"><?php endif; ?>
-    <header class="site-header"><div class="brand"><img class="brand-star" src="<?= $e($emblem) ?>" alt="" aria-hidden="true" width="60" height="60"><span>LumeShield</span></div><span class="brand-en">LUMESHIELD</span></header>
+    <header class="site-header"><div class="brand"><img class="brand-star" src="<?= $e($emblem) ?>" alt="" aria-hidden="true" width="60" height="60"><span>LumeShield</span></div></header>
     <main class="shield-main">
-        <p class="eyebrow"><?= (int) $data['status'] ?> <span aria-hidden="true">/</span> 拦截类型</p>
+        <p class="eyebrow">HTTP <?= (int) $data['status'] ?></p>
         <h1><?= $e($data['title']) ?></h1>
-        <div class="explanation"><p>LumeShield 已拦截本次请求。</p><p><?= $e($data['message']) ?></p></div>
-        <?php if ($data['preview']): ?><p class="preview-badge">外观预览 · 示例数据 · 未执行拦截</p><?php endif; ?>
+        <div class="explanation"><p><?= $e($data['message']) ?></p></div>
+        <?php if ($data['preview']): ?><p class="preview-badge">预览（示例数据）</p><?php endif; ?>
     </main>
-    <p class="protected" aria-hidden="true">PROTECTED BY LUMESHIELD</p>
     <footer class="site-footer" aria-label="本次请求信息"><dl><div><dt>RAY ID</dt><dd><?= $e($data['ray']) ?></dd></div><div><dt>IP</dt><dd><?= $e($data['ip'] ?: '不可用') ?></dd></div><div><dt>区域</dt><dd><?= $e($data['region']) ?></dd></div></dl></footer>
 </div>
 </body>

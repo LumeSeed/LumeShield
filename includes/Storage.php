@@ -6,6 +6,11 @@ defined('ABSPATH') || exit;
 
 final class Storage
 {
+    public const SCHEMA_VERSION = '1.4.4.1';
+
+    // 区别于升级前按路径记录的 auto_ban 行，供日志列表和概览识别。
+    public const BAN_SUMMARY_FIELD = 'IP（封禁汇总）';
+
     public static function table(string $suffix): string
     {
         global $wpdb;
@@ -39,6 +44,9 @@ final class Storage
             payload text NULL,
             detail_truncated tinyint unsigned NOT NULL DEFAULT 0,
             exception_path varchar(400) NOT NULL DEFAULT '',
+            probe_paths text NULL,
+            rate_window int unsigned DEFAULT NULL,
+            rate_limit int unsigned DEFAULT NULL,
             PRIMARY KEY  (id),
             UNIQUE KEY fingerprint (fingerprint),
             KEY last_seen (last_seen),
@@ -73,11 +81,11 @@ final class Storage
             }
         }
         // 表存在不等于升级成功；确认新增列可读取后才记录版本。
-        if ($wpdb->query("SELECT log_mode,request_uri,user_agent,payload,detail_truncated,exception_path FROM $logs LIMIT 0") === false) {
+        if ($wpdb->query("SELECT log_mode,request_uri,user_agent,payload,detail_truncated,exception_path,probe_paths,rate_window,rate_limit FROM $logs LIMIT 0") === false) {
             return false;
         }
         if ($wpdb->query("SELECT id,ip,window_start,window_seconds,hits,blocked_at,blocked_until,last_rule,expires_at FROM $autobans LIMIT 0") === false) { return false; }
-        update_option('lumeseed_lumeshield_db_version', VERSION, false);
+        update_option('lumeseed_lumeshield_db_version', self::SCHEMA_VERSION, false);
         return true;
     }
 
@@ -141,6 +149,12 @@ final class Storage
         return mb_strcut($path, 0, 390, 'UTF-8');
     }
 
+    // 覆盖升级后，首个管理员访问完成 dbDelta 前仍用原格式读写日志。
+    public static function supportsProbeSamples(): bool
+    {
+        return version_compare((string) get_option('lumeseed_lumeshield_db_version', '0'), '1.4.3', '>=');
+    }
+
     public static function record(array $hit, string $ip, string $method, string $path, string $action): void
     {
         global $wpdb;
@@ -157,18 +171,45 @@ final class Storage
         $now = time();
         $field = self::fieldName((string) $hit['field']);
         $window = max(5, min(3600, (int) $s['log_window']));
-        $fingerprint = hash_hmac('sha256', (string) json_encode([$ip, $method, $hit['id'], $path, $field, $action, $s['log_mode'], $window, intdiv($now, $window)]), wp_salt('auth'));
+        $key = [$ip, $method, $hit['id'], $path, $field, $action, $s['log_mode'], $window, intdiv($now, $window)];
+        $groupProbe = $hit['id'] === 'sensitive_path' && $ip !== '' && self::supportsProbeSamples();
+        if ($groupProbe) {
+            $key = ['sensitive_path', $ip, $action, $s['log_mode'], $window, intdiv($now, $window)];
+        } elseif ($hit['id'] === 'auto_ban' && isset($hit['ban_id'], $hit['blocked_at'])) {
+            // 到期后可能复用同一行，人工解封后则会产生新 ID。按站点日期分桶以保留逐日统计。
+            $key = ['auto_ban', $ip, $hit['ban_id'], $hit['blocked_at'], wp_date('Y-m-d', $now), $action, $s['log_mode']];
+            $field = self::BAN_SUMMARY_FIELD;
+        }
+        $rateValues = [];
+        if ($hit['id'] === 'rate_limit' && isset($hit['rate_window'], $hit['rate_limit'])
+            && version_compare((string) get_option('lumeseed_lumeshield_db_version', '0'), self::SCHEMA_VERSION, '>=')) {
+            $rateValues = [(int) $hit['rate_window'], (int) $hit['rate_limit']];
+            $key = array_merge($key, $rateValues);
+        }
+        $fingerprint = hash_hmac('sha256', (string) json_encode($key), wp_salt('auth'));
         // 仅保留未脱敏、未截断且符合精细例外语法的路径供管理员预填。
         $exceptionPath = $rawPath === $path && preg_match('~^/[A-Za-z0-9/_\-.]*$~D', $path) ? $path : '';
+        // safePath 已去掉换行，换行可作为完整路径的边界。由同一条原子更新去重并保留前三个样本。
+        $extraColumns = $groupProbe ? ',probe_paths' : '';
+        $extraValues = $groupProbe ? ',path' : '';
+        if ($rateValues) {
+            $extraColumns = ',rate_window,rate_limit';
+            $extraValues = ',%d,%d';
+        }
+        $sampleUpdate = $groupProbe ? ",
+            probe_paths=IF(
+                INSTR(BINARY CONCAT(CHAR(10),probe_paths,CHAR(10)),BINARY CONCAT(CHAR(10),VALUES(path),CHAR(10)))=0,
+                SUBSTRING_INDEX(CONCAT(probe_paths,CHAR(10),VALUES(path)),CHAR(10),3),
+                probe_paths)" : '';
         $old = $wpdb->suppress_errors(true);
         try {
             $ok = $wpdb->query($wpdb->prepare(
-                "INSERT INTO $table (fingerprint,created_at,last_seen,ip,method,path,rule_id,category,field_name,action_name,hits,log_mode,request_uri,user_agent,payload,detail_truncated,exception_path)
-                 VALUES (%s,%d,%d,%s,%s,%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%d,%s)
-                 ON DUPLICATE KEY UPDATE hits=LEAST(hits+1,1000000),last_seen=VALUES(last_seen)",
+                "INSERT INTO $table (fingerprint,created_at,last_seen,ip,method,path,rule_id,category,field_name,action_name,hits,log_mode,request_uri,user_agent,payload,detail_truncated,exception_path$extraColumns)
+                 VALUES (%s,%d,%d,%s,%s,%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%d,%s$extraValues)
+                 ON DUPLICATE KEY UPDATE hits=LEAST(hits+1,1000000),created_at=LEAST(created_at,VALUES(created_at)),last_seen=GREATEST(last_seen,VALUES(last_seen))$sampleUpdate",
                 $fingerprint, $now, $now, $ip, substr($method, 0, 12), $path,
                 $hit['id'], $hit['category'], $field, $action, $s['log_mode'],
-                $detail['uri'], $detail['ua'], $detail['payload'], $detail['truncated'] ? 1 : 0, $exceptionPath
+                $detail['uri'], $detail['ua'], $detail['payload'], $detail['truncated'] ? 1 : 0, $exceptionPath, ...$rateValues
             ));
             if ($ok === false) {
                 self::error('日志写入');

@@ -56,7 +56,7 @@ final class Simulator
 
     public static function render(?array $result): void
     {
-        echo '<h2>Cloudflare 托管网段</h2><p>仅连接 Cloudflare 官方 HTTPS 地址获取 IPv4、IPv6 网段；不上传访客日志。同步成功后，在防护策略中勾选“使用 Cloudflare 托管网段”，并选择 CF-Connecting-IP。手动代理名单保留独立管理。</p>';
+        echo '<h2>Cloudflare 托管网段</h2><p>首次同步后，在防护策略中启用托管网段，并选择 CF-Connecting-IP。</p>';
         $managed = get_option('lumeseed_lumeshield_cf', []);
         echo '<p>已保存 ' . count($managed['ranges'] ?? []) . ' 条网段。最后成功同步：' . esc_html(empty($managed['updated']) ? '尚未同步' : wp_date('Y-m-d H:i:s', (int) $managed['updated'])) . '</p>';
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
@@ -65,13 +65,13 @@ final class Simulator
         if (!empty($managed['ranges'])) {
             echo '<details><summary>查看已保存的托管网段</summary><pre>' . esc_html(implode("\n", $managed['ranges'])) . '</pre></details>';
         }
-        echo '<hr><h2>策略试测</h2><p>使用当前已保存的名单、规则与精细例外。不会访问填写的路径，不保存测试内容，不写命中日志。试测不模拟自动封禁、登录失败次数、实时限流、代理链或管理员豁免，也不证明内容本身安全。</p>';
+        echo '<hr><h2>策略试测</h2><p>仅试测已保存的名单、规则和例外。试测不发送请求，也不写日志。</p>';
         if ($result !== null) {
             echo '<div class="notice notice-info" role="status"><p>' . esc_html($result['error'] ?? $result['decision']) . '</p>';
             if (!empty($result['hit'])) {
                 echo '<p>规则：' . esc_html($result['hit']['id']) . '；字段：' . esc_html($result['hit']['field']) . '；说明：' . esc_html($result['hit']['name']) . '</p>';
             }
-            if (!empty($result['exception'])) { echo '<p>此次未命中是因为精细例外生效；其他规则仍参与检测。</p>'; }
+            if (!empty($result['exception'])) { echo '<p>已匹配精细例外。</p>'; }
             echo '</div>';
         }
         $defaults = ['method' => 'POST', 'path' => '/example', 'source' => 'JSON', 'field' => 'content', 'value' => '', 'ip' => '192.0.2.10', 'ua' => 'LumeShield-Simulator'];

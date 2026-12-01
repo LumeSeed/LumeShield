@@ -2,7 +2,7 @@
 /**
  * Plugin Name: LumeShield 微光盾
  * Description: 提供请求特征检测、可信代理解析、IP/路径/UA 名单、请求限流与脱敏日志，默认使用观察模式。
- * Version: 1.4.1
+ * Version: 1.4.5
  * Author: LumeSeed
  * Author URI: https://github.com/LumeSeed
  * Requires at least: 6.0
@@ -29,7 +29,7 @@ if (defined(__NAMESPACE__ . '\\FILE') || class_exists(__NAMESPACE__ . '\\Plugin'
     return;
 }
 
-const VERSION = '1.4.1';
+const VERSION = '1.4.5';
 const FILE = __FILE__;
 
 require_once __DIR__ . '/includes/Engine.php';

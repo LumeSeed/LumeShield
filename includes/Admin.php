@@ -34,7 +34,7 @@ final class Admin
             'type' => 'array', 'sanitize_callback' => [Settings::class, 'sanitize'],
             'default' => Settings::defaults(), 'show_in_rest' => false,
         ]);
-        if (current_user_can('manage_options') && get_option('lumeseed_lumeshield_db_version') !== VERSION && !is_multisite()) {
+        if (current_user_can('manage_options') && get_option('lumeseed_lumeshield_db_version') !== Storage::SCHEMA_VERSION && !is_multisite()) {
             if (!Storage::install()) {
                 Storage::error('数据表初始化');
             }
@@ -147,11 +147,11 @@ final class Admin
         $requested = $_GET['tab'] ?? 'overview';
         $tab = in_array($requested, ['overview', 'settings', 'logs', 'bans', 'health', 'tools'], true) ? $requested : 'overview';
         $testResult = self::$testResult;
-        echo '<div class="wrap"><h1>LumeShield 微光盾</h1><p>让防护可观察、可调整、可恢复。作者：<a href="https://github.com/LumeSeed" target="_blank" rel="noopener noreferrer">LumeSeed</a> · 版本 ' . esc_html(VERSION) . '</p>';
+        echo '<div class="wrap"><h1>LumeShield 微光盾</h1><p>作者：<a href="https://github.com/LumeSeed" target="_blank" rel="noopener noreferrer">LumeSeed</a> · 版本 ' . esc_html(VERSION) . '</p>';
         settings_errors(Settings::OPTION);
         if (isset($_GET['ls_result'])) {
             $messages = ['ok' => '操作已完成。', 'fail' => '操作失败，请检查权限、数据库或名单条目上限。',
-                'cf_ok' => 'Cloudflare 托管网段已更新。是否使用这些网段由防护策略中的独立开关控制。',
+                'cf_ok' => 'Cloudflare 网段已更新。',
                 'cf_fail' => '同步失败，原配置已保留。请检查服务器能否通过 HTTPS 访问 Cloudflare 官方列表、响应格式及数据库写入权限。'];
             $resultKey = is_string($_GET['ls_result']) ? $_GET['ls_result'] : '';
             echo '<div class="notice notice-info"><p>' . esc_html($messages[$resultKey] ?? '请核对操作状态。') . '</p></div>';
@@ -160,8 +160,8 @@ final class Admin
         foreach (['overview' => '防护概览', 'settings' => '防护策略', 'logs' => '命中日志', 'bans' => '自动封禁', 'health' => '运行检查', 'tools' => '维护与试测'] as $key => $label) {
             echo '<a class="nav-tab ' . ($tab === $key ? 'nav-tab-active' : '') . '" href="' . esc_url(add_query_arg(['page' => 'lumeseed-lumeshield', 'tab' => $key], admin_url('admin.php'))) . '">' . esc_html($label) . '</a>';
         }
-        [$state, $detail] = Diagnostics::mode($s, defined('LUMESHIELD_DISABLE') && LUMESHIELD_DISABLE, is_multisite());
-        echo '</nav><p><strong>当前状态：' . esc_html($state) . '</strong> — ' . esc_html($detail) . '</p>';
+        [$state] = Diagnostics::mode($s, defined('LUMESHIELD_DISABLE') && LUMESHIELD_DISABLE, is_multisite());
+        echo '</nav><p><strong>当前状态：' . esc_html($state) . '</strong></p>';
         if ($tab === 'overview') {
             Console::overview();
         } elseif ($tab === 'logs') {
@@ -193,13 +193,14 @@ final class Admin
         }
         if ($keyword !== '') {
             $like = '%' . $wpdb->esc_like($keyword) . '%';
-            $where .= $wpdb->prepare(' AND (ip LIKE %s OR path LIKE %s OR rule_id LIKE %s)', $like, $like, $like);
+            $samples = Storage::supportsProbeSamples() ? $wpdb->prepare(' OR probe_paths LIKE %s', $like) : '';
+            $where .= $wpdb->prepare(' AND (ip LIKE %s OR path LIKE %s OR rule_id LIKE %s', $like, $like, $like) . $samples . ')';
         }
         $total = (int) $wpdb->get_var("SELECT COUNT(*) FROM $table WHERE $where");
         $pages = max(1, (int) ceil($total / 20));
         $page = max(1, min($pages, absint($_GET['paged'] ?? 1)));
         $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE $where ORDER BY last_seen DESC,id DESC LIMIT 20 OFFSET %d", ($page - 1) * 20), ARRAY_A);
-        echo '<p>同 IP、方法、规则、路径、字段、处理方式与日志模式在设定的固定窗口内合并，次数累加并更新最后命中时间，详情保留首次内容。每分钟最多记录 120 次事件，计数可能低于实际流量。脱敏模式不存 URI 查询串、UA 和命中值；详细模式保存有限长度的这些内容。</p>';
+        echo '<p>每分钟最多记录 120 次命中。跨路径汇总按首次请求的方法筛选。</p>';
         self::actionForm('cleanup', '立即清理过期日志');
         self::actionForm('health', '检查数据表并清除降级提示');
         echo '<form method="get" style="margin:16px 0"><input type="hidden" name="page" value="lumeseed-lumeshield"><input type="hidden" name="tab" value="logs"><select name="category"><option value="">全部分类</option>';
@@ -209,9 +210,24 @@ final class Admin
         echo '</select> ';
         Console::filterFields($filters);
         echo '<label>关键词 <input name="keyword" value="' . esc_attr($keyword) . '" placeholder="IP、路径或规则编号"></label> <button class="button">筛选</button></form>';
-        echo '<div style="overflow-x:auto"><table class="widefat striped"><thead><tr><th>最后命中时间</th><th>IP</th><th>方法与路径</th><th>分类 / 规则</th><th>处理</th><th>次数</th><th>操作</th></tr></thead><tbody>';
+        echo '<div style="overflow-x:auto"><table class="widefat striped"><thead><tr><th>命中时间</th><th>IP</th><th>请求页面</th><th>命中规则</th><th>处理</th><th>次数</th><th>操作</th></tr></thead><tbody>';
+        $pageNames = [
+            wp_parse_url(site_url('/wp-login.php'), PHP_URL_PATH) => '登录入口',
+            wp_parse_url(admin_url('index.php'), PHP_URL_PATH) => '后台首页',
+            wp_parse_url(admin_url(), PHP_URL_PATH) => '后台首页',
+        ];
         foreach ($rows ?: [] as $row) {
-            echo '<tr><td>' . esc_html(wp_date('Y-m-d H:i:s', (int) $row['last_seen'])) . '</td><td>' . esc_html($row['ip']) . '</td><td>' . esc_html($row['method'] . ' ' . $row['path']) . '</td><td>' . esc_html((self::labels()[$row['category']] ?? $row['category']) . ' / ' . $row['rule_id']) . '</td><td>' . ($row['action_name'] === 'block' ? '已拦截' : '仅观察') . '</td><td>' . (int) $row['hits'] . '</td><td>';
+            $sample = ($row['field_name'] === Storage::BAN_SUMMARY_FIELD || isset($row['probe_paths'])) ? '首次样本：' : '';
+            echo '<tr><td>';
+            if ((int) $row['hits'] > 1) {
+                echo '首次 ' . esc_html(wp_date('Y-m-d H:i:s', (int) $row['created_at'])) . '<br>最后 ';
+            }
+            echo esc_html(wp_date('Y-m-d H:i:s', (int) $row['last_seen'])) . '</td><td>' . esc_html($row['ip']) . '</td><td>';
+            $pageName = $pageNames[$row['path']] ?? '';
+            echo ($pageName !== '' ? esc_html($sample . $pageName) . '<br>' : esc_html($sample))
+                . esc_html($row['method'] . ' ' . $row['path']) . '</td><td>';
+            $reason = Console::limitReason($row) ?? ((self::labels()[$row['category']] ?? $row['category']) . ' / ' . $row['rule_id']);
+            echo esc_html($reason) . '</td><td>' . ($row['action_name'] === 'block' ? '已拦截' : '仅观察') . '</td><td>' . (int) $row['hits'] . '</td><td>';
             self::actionForm('deny', '拉黑 IP', (int) $row['id']);
             self::actionForm('delete', '删除', (int) $row['id']);
             echo '</td></tr><tr><td colspan="7">';

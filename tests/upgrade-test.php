@@ -10,6 +10,11 @@ function wp_timezone() { return new DateTimeZone('Asia/Singapore'); }
 function wp_unslash($v) { return $v; }
 $passed = 0;
 function check($value, $name) { global $passed; if (!$value) { throw new RuntimeException($name); } $passed++; echo "通过：$name\n"; }
+$rateRow = ['rule_id' => 'rate_limit', 'hits' => '7'];
+check(Console::limitReason($rateRow) === '该 IP 的请求总数超过限额', '历史日志只说明已经确认的限流原因');
+check(Console::limitReason($rateRow + ['rate_window' => '90', 'rate_limit' => '160'])
+    === '该 IP 在 90 秒内的请求总数超过 160 次', '使用命中时的窗口与阈值，聚合次数独立');
+check(Console::limitReason(['rule_id' => 'login_fail_limit']) === '该 IP 的登录失败次数已达上限', '区分登录失败和访问频率');
 $s = Settings::defaults();
 check($s['log_mode'] === 'redacted' && $s['log_window'] === 300, '升级默认保留脱敏聚合');
 check(Settings::validate($s) === $s, '新增默认配置可往返保存');

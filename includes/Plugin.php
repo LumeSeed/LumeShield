@@ -103,15 +103,22 @@ final class Plugin
         if (Ip::listed($ip, $s['ip_allow']) || Engine::pathListed($path, $s['path_allow'])) {
             return;
         }
-        if (AutoBan::active($ip, $s)) {
-            self::finish(Engine::hit('auto_ban', 'blacklist', 'IP', '频繁命中自动封禁'), $s, $ip, $method, $path, 403);
+        $ban = AutoBan::active($ip, $s);
+        if ($ban !== null) {
+            $hit = Engine::hit('auto_ban', 'blacklist', 'IP', '频繁命中自动封禁');
+            $hit['ban_id'] = (int) $ban['id'];
+            $hit['blocked_at'] = (int) $ban['blocked_at'];
+            self::finish($hit, $s, $ip, $method, $path, 403);
             return;
         }
         // 先限流再执行较贵的内容检测；观察模式同样计数，但不会阻断。
         if ($s['rate_enabled'] && $ip !== '') {
             $count = Storage::increment('访问:' . $ip, (int) $s['rate_window']);
             if ($count !== null && $count > (int) $s['rate_limit']) {
-                self::finish(Engine::hit('rate_limit', 'rate', 'IP', '请求频率超限'), $s, $ip, $method, $path, 429);
+                $hit = Engine::hit('rate_limit', 'rate', 'IP', '请求频率超限');
+                $hit['rate_window'] = (int) $s['rate_window'];
+                $hit['rate_limit'] = (int) $s['rate_limit'];
+                self::finish($hit, $s, $ip, $method, $path, 429);
                 return;
             }
         }

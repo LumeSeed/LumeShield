@@ -2,7 +2,7 @@
 Tags: security, firewall, rate-limit
 Requires at least: 6.0
 Requires PHP: 8.0
-Stable tag: 1.4.1
+Stable tag: 1.4.5
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,7 +17,7 @@ WordPress 原生请求防护插件，作者 LumeSeed：https://github.com/LumeSe
 
 == Installation ==
 
-1. 后台“插件 → 安装新插件 → 上传插件”，选择 lumeshield-wordpress-1.4.1.zip；已有旧版时选择“使用上传的插件替换当前插件”，保留配置和历史日志。
+1. 后台“插件 → 安装新插件 → 上传插件”，选择 lumeshield-wordpress-1.4.5.zip；已有旧版时选择“使用上传的插件替换当前插件”，保留配置和历史日志。
 2. 启用后打开“左侧一级菜单 LumeShield 防护”。
 3. 先使用观察模式核对业务，再启用拦截模式。
 
@@ -36,6 +36,12 @@ WordPress 原生请求防护插件，作者 LumeSeed：https://github.com/LumeSe
 默认保留。先在设置中开启“删除插件时同时删除策略与日志”，再停用并删除，才会清理数据库记录。
 
 == Changelog ==
+
+= 1.4.5 =
+* 命中日志显示请求页面、处理结果和命中原因。请求限流与登录失败分别说明；新限流记录保存当时的窗口和上限。
+* 重复命中在列表中显示次数、首次和最后命中时间。调整限流窗口或上限后，新策略的命中单独统计。
+* 同一 IP 的敏感路径探测从首次命中起按窗口汇总，最多保留三个脱敏路径样本。
+* 同一次自动封禁期间的重复请求按站点日期和日志模式累计，保留首次请求样本。路径排行排除跨路径汇总记录。
 
 = 1.4.1 =
 配置页改为 7 组按需展开，精简说明并添加固定保存栏、未保存提醒和隐藏字段校验展开；保留全部原有策略配置。

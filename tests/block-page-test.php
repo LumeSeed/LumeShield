@@ -33,5 +33,5 @@ check(strpos($html,'<a ')===false && strpos($html,'<button')===false, '无返回
 check(strpos($html,'data:image/webp;base64,')!==false, '资源内联');
 check(strpos($html,'RAY ID')!==false && strpos($html,'区域')!==false, '页脚元数据');
 check(strpos($html,'示例数据')!==false, '预览标记');
-check(strpos($html,'STAR SHIELD')===false && strpos($html,'LUMESHIELD')!==false, '品牌');
+check(strpos($html,'STAR SHIELD')===false && strpos($html,'<span>LumeShield</span>')!==false, '品牌');
 echo "Block page checks: $passed passed\n";

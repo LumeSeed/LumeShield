@@ -23,7 +23,7 @@
     const changed = () => {
         dirty = signature() !== initial;
         form.classList.toggle('is-dirty', dirty);
-        status.textContent = dirty ? '有未保存的更改' : '所有分组统一保存';
+        status.textContent = dirty ? '有未保存的更改' : '';
     };
     form.addEventListener('input', changed);
     form.addEventListener('change', changed);

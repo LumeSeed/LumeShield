@@ -64,5 +64,87 @@ check(str_contains($html,'今日防护记录') && str_contains($html,'<meter') &
 $s=Settings::defaults();$s['retention_days']=1;update_option(Settings::OPTION,$s);
 $wpdb->update($logs,['last_seen'=>time()-172800],['id'=>$legacy['id']]);Storage::cleanup();
 check($wpdb->get_var($wpdb->prepare("SELECT id FROM $logs WHERE id=%d",$legacy['id']))===null,'保留期限清理包含旧记录');
-check(get_option('lumeseed_lumeshield_db_version')===\LumeSeed\LumeShield\VERSION,'迁移完成后版本正确');
+check(get_option('lumeseed_lumeshield_db_version')===Storage::SCHEMA_VERSION,'迁移完成后版本正确');
+// 覆盖安装后、管理后台完成 dbDelta 前，请求仍可按旧格式写入。
+$rateHit = Engine::hit('rate_limit', 'rate', 'IP', '请求频率超限') + ['rate_window' => 60, 'rate_limit' => 120];
+$rateIp = '192.0.2.215';
+$rateRows = static function () use ($wpdb, $logs, $rateIp) {
+    return $wpdb->get_results($wpdb->prepare("SELECT * FROM $logs WHERE ip=%s ORDER BY id", $rateIp), ARRAY_A);
+};
+update_option('lumeseed_lumeshield_db_version', '1.4.4');
+$wpdb->query("ALTER TABLE $logs DROP COLUMN rate_window");
+$wpdb->query("ALTER TABLE $logs DROP COLUMN rate_limit");
+Storage::record($rateHit, $rateIp, 'POST', '/wp-login.php', 'block');
+check(count($rateRows()) === 1 && Storage::install(), '旧表先记日志，后台补齐限流字段');
+foreach ([120, 120, 180] as $limit) {
+    $rateHit['rate_limit'] = $limit;
+    Storage::record($rateHit, $rateIp, 'POST', '/wp-login.php', 'block');
+}
+$rows = $rateRows();
+check(count($rows) === 3 && $rows[0]['rate_limit'] === null, '旧限流日志保留，当时的阈值未知');
+check((int) $rows[1]['hits'] === 2 && (int) $rows[1]['rate_limit'] === 120 && (int) $rows[2]['rate_limit'] === 180,
+    '同一策略聚合，阈值变更产生单独记录');
+// 用无害请求路径验证封禁后的聚合；直接走生产数据库写入路径。
+$ip = '192.0.2.201';
+$banHit = Engine::hit('auto_ban', 'blacklist', 'IP', '频繁命中自动封禁');
+$banHit['ban_id'] = 17;
+$banHit['blocked_at'] = time();
+$banRows = static function () use ($wpdb, $logs, $ip) {
+    return $wpdb->get_results($wpdb->prepare("SELECT * FROM $logs WHERE ip=%s ORDER BY id", $ip), ARRAY_A);
+};
+for ($i = 0; $i < 40; $i++) {
+    Storage::record($banHit, $ip, $i % 2 ? 'POST' : 'GET', '/sample-' . $i, 'block');
+}
+$rows = $banRows();
+check(count($rows) === 1 && (int) $rows[0]['hits'] === 40, '同一封禁四十个不同路径和两种方法仅写一行，次数正确');
+check($rows[0]['path'] === '/sample-0' && $rows[0]['field_name'] === Storage::BAN_SUMMARY_FIELD, '标记封禁汇总并保留首次路径样本');
+ob_start(); Console::overview(); $overview = ob_get_clean();
+check(str_contains($overview, '自动封禁后拒绝') && !str_contains($overview, '/sample-0') && $wpdb->last_error === '', '概览显示封禁后拒绝且路径榜排除汇总样本');
+$s['log_mode'] = 'detailed'; update_option(Settings::OPTION, $s);
+Storage::record($banHit, $ip, 'GET', '/detail', 'block');
+check(count($banRows()) === 2 && $banRows()[0]['request_uri'] === '', '切换详细模式时单独汇总');
+$s['log_mode'] = 'redacted'; update_option(Settings::OPTION, $s);
+$followingDay = static function ($date, $format) {
+    return $format === 'Y-m-d' ? '2099-01-01' : $date;
+};
+add_filter('wp_date', $followingDay, 10, 2);
+Storage::record($banHit, $ip, 'GET', '/tomorrow', 'block');
+remove_filter('wp_date', $followingDay, 10);
+check(count($banRows()) === 3, '站点日期不同分别汇总');
+$banHit['blocked_at']++;
+Storage::record($banHit, $ip, 'GET', '/after-expiry', 'block');
+$banHit['ban_id']++;
+Storage::record($banHit, $ip, 'GET', '/after-release', 'block');
+check(count($banRows()) === 5, '到期或人工解封后的新封禁彼此独立');
+// 先模拟尚未完成后台迁移的 1.4.2 表，再用真实写入验证前向兼容。
+$probe = Engine::hit('sensitive_path', 'probe', '路径', '敏感文件探测');
+$probeIp = '192.0.2.212';
+$probeRows = static function () use ($wpdb, $logs, $probeIp) {
+    return $wpdb->get_results($wpdb->prepare("SELECT * FROM $logs WHERE ip=%s ORDER BY id", $probeIp), ARRAY_A);
+};
+update_option('lumeseed_lumeshield_db_version', '1.4.2');
+$wpdb->query("ALTER TABLE $logs DROP COLUMN probe_paths");
+Storage::record($probe, $probeIp, 'GET', '/legacy-example', 'block');
+check(count($probeRows()) === 1 && !Storage::supportsProbeSamples(), '迁移前按旧格式记录探测');
+check(Storage::install() && $probeRows()[0]['probe_paths'] === null, '升级增加样本列并保留旧明细');
+$s['log_window'] = 3600; update_option(Settings::OPTION, $s);
+$longValue = str_repeat('p', 30);
+foreach (['/one?private=first', '/one?private=second', '/One', '/' . $longValue, '/four'] as $i => $path) {
+    Storage::record($probe, $probeIp, $i % 2 ? 'HEAD' : 'GET', $path, 'block');
+}
+$rows = $probeRows();
+check(count($rows) === 2 && (int) $rows[1]['hits'] === 5, '首次探测起跨路径和方法合并，保留历史行');
+check(explode("\n", $rows[1]['probe_paths']) === ['/one', '/One', '/[已隐藏]'], '按完整脱敏路径区分大小写去重，移除查询串，最多三个样本');
+ob_start(); Console::logDetails($rows[1]); $details = ob_get_clean();
+check(str_contains($details, '探测路径样本') && str_contains($details, '/[已隐藏]'), '日志详情可见脱敏样本');
+ob_start(); Console::overview(); $overview = ob_get_clean();
+check(!str_contains($overview, '/one') && !str_contains($overview, '/One') && $wpdb->last_error === '', '路径榜不将累计次数归给首个样本');
+Storage::record($probe, $probeIp, 'GET', '/observe', 'observe');
+$s['log_mode'] = 'detailed'; update_option(Settings::OPTION, $s);
+Storage::record($probe, $probeIp, 'GET', '/detail', 'block');
+$s['log_mode'] = 'redacted'; $s['log_window'] = 300; update_option(Settings::OPTION, $s);
+Storage::record($probe, $probeIp, 'GET', '/new-window-size', 'block');
+Storage::record($banHit, $probeIp, 'GET', '/after-ban', 'block');
+$rows = $probeRows();
+check(count($rows) === 6 && $rows[5]['rule_id'] === 'auto_ban' && $rows[5]['probe_paths'] === null, '观察、详细、窗口设置变更和封禁后拒绝分开统计');
 echo "总计 $passed 项集成检查通过。\n";
